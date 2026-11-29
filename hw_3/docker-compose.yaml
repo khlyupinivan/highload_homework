@@ -1,111 +1,82 @@
 name: event-pipeline
 
-x-kafka-common: &kafka-common
-  image: apache/kafka:3.9.0
-  restart: unless-stopped
-  environment: &kafka-env
-    KAFKA_PROCESS_ROLES: broker,controller
-    KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
-    KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-    KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
-    KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
-    KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
-    KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
-    KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
-    KAFKA_DEFAULT_REPLICATION_FACTOR: 3
-    KAFKA_NUM_PARTITIONS: 3
-    KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-    KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-    KAFKA_LOG_DIRS: /var/lib/kafka/data
-    KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
-    KAFKA_JVM_PERFORMANCE_OPTS: -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35
-
-x-producer-common: &producer-common
-  build:
-    context: .
-    dockerfile: Dockerfile.producer
-  image: event-pipeline/producer:latest
-  restart: unless-stopped
-  depends_on:
-    kafka-init:
-      condition: service_completed_successfully
-  environment: &producer-env
-    KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
-    KAFKA_TOPIC: events
-    POD_COUNT: "3"
-    USERS_TOTAL: "1000"
-    EVENTS_PER_SEC: "20"
-    POISON_RATE: "0.02"
-    KEY_MODE: user_id
-    RUN_SECONDS: "0"
-    FLUSH_TIMEOUT: "30"
-    LOG_LEVEL: INFO
-  stop_grace_period: 45s
-
 services:
   kafka-1:
-    <<: *kafka-common
+    image: apache/kafka:3.9.0
     container_name: kafka-1
     hostname: kafka-1
+    restart: unless-stopped
     ports:
       - "19092:19092"
     environment:
-      <<: *kafka-env
-      KAFKA_NODE_ID: 1
-      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:19092
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:9092,EXTERNAL://localhost:19092
+      CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
+      BROKER_ID: "1"
+      BROKER_HOST: kafka-1
+      EXTERNAL_HOST_PORT: "19092"
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
     volumes:
       - kafka-1-data:/var/lib/kafka/data
+      - ./start-broker.sh:/opt/start-broker.sh:ro
+    entrypoint: ["/bin/bash", "/opt/start-broker.sh"]
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1 || exit 1"]
       interval: 10s
-      timeout: 5s
+      timeout: 10s
       retries: 20
-      start_period: 20s
+      start_period: 90s
 
   kafka-2:
-    <<: *kafka-common
+    image: apache/kafka:3.9.0
     container_name: kafka-2
     hostname: kafka-2
+    restart: unless-stopped
     ports:
       - "29092:29092"
     environment:
-      <<: *kafka-env
-      KAFKA_NODE_ID: 2
-      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:29092
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:9092,EXTERNAL://localhost:29092
+      CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
+      BROKER_ID: "2"
+      BROKER_HOST: kafka-2
+      EXTERNAL_HOST_PORT: "29092"
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
     volumes:
       - kafka-2-data:/var/lib/kafka/data
+      - ./start-broker.sh:/opt/start-broker.sh:ro
+    entrypoint: ["/bin/bash", "/opt/start-broker.sh"]
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1 || exit 1"]
       interval: 10s
-      timeout: 5s
+      timeout: 10s
       retries: 20
-      start_period: 20s
+      start_period: 90s
 
   kafka-3:
-    <<: *kafka-common
+    image: apache/kafka:3.9.0
     container_name: kafka-3
     hostname: kafka-3
+    restart: unless-stopped
     ports:
       - "39092:39092"
     environment:
-      <<: *kafka-env
-      KAFKA_NODE_ID: 3
-      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:39092
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:9092,EXTERNAL://localhost:39092
+      CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
+      BROKER_ID: "3"
+      BROKER_HOST: kafka-3
+      EXTERNAL_HOST_PORT: "39092"
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
     volumes:
       - kafka-3-data:/var/lib/kafka/data
+      - ./start-broker.sh:/opt/start-broker.sh:ro
+    entrypoint: ["/bin/bash", "/opt/start-broker.sh"]
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1 || exit 1"]
       interval: 10s
-      timeout: 5s
+      timeout: 10s
       retries: 20
-      start_period: 20s
+      start_period: 90s
 
   kafka-init:
     image: apache/kafka:3.9.0
     container_name: kafka-init
+    restart: "no"
     depends_on:
       kafka-1:
         condition: service_healthy
@@ -113,59 +84,123 @@ services:
         condition: service_healthy
       kafka-3:
         condition: service_healthy
-    restart: "no"
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
         set -eu
         BOOTSTRAP="kafka-1:9092,kafka-2:9092,kafka-3:9092"
 
+        wait_ready () {
+          for attempt in $(seq 1 30); do
+            if /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$$BOOTSTRAP" --list >/dev/null 2>&1; then
+              return 0
+            fi
+            echo "kafka not ready yet (attempt $$attempt), sleeping 5s"
+            sleep 5
+          done
+          echo "kafka is not reachable" >&2
+          return 1
+        }
+
         create_topic () {
-          local topic="$1"; shift
+          topic="$$1"; shift
           if /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$$BOOTSTRAP" --list | grep -qx "$$topic"; then
             echo "topic $$topic already exists, skip"
             return 0
           fi
           echo "creating topic $$topic"
-          /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$$BOOTSTRAP" --create \
-            --topic "$$topic" "$@"
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$$BOOTSTRAP" --create --topic "$$topic" "$$@"
         }
+
+        wait_ready
 
         create_topic events \
           --partitions 3 \
           --replication-factor 3 \
           --config min.insync.replicas=2 \
-          --config cleanup.policy=delete \
           --config retention.ms=604800000
 
         create_topic events.dlt \
           --partitions 3 \
           --replication-factor 3 \
-          --config cleanup.policy=delete \
           --config retention.ms=1209600000
 
-        echo "--- итог ---"
+        echo "--- events ---"
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$$BOOTSTRAP" --describe --topic events
+        echo "--- events.dlt ---"
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$$BOOTSTRAP" --describe --topic events.dlt
 
   producer-0:
-    <<: *producer-common
+    build:
+      context: .
+      dockerfile: Dockerfile.producer
+    image: event-pipeline/producer:latest
+    container_name: producer-0
+    restart: unless-stopped
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
     environment:
-      <<: *producer-env
       POD_INDEX: "0"
+      POD_COUNT: "3"
+      KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
+      KAFKA_TOPIC: events
+      USERS_TOTAL: "1000"
+      EVENTS_PER_SEC: "20"
+      POISON_RATE: "0.02"
+      KEY_MODE: user_id
+      RUN_SECONDS: "0"
+      FLUSH_TIMEOUT: "30"
+      LOG_LEVEL: INFO
+    stop_grace_period: 45s
 
   producer-1:
-    <<: *producer-common
+    build:
+      context: .
+      dockerfile: Dockerfile.producer
+    image: event-pipeline/producer:latest
+    container_name: producer-1
+    restart: unless-stopped
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
     environment:
-      <<: *producer-env
       POD_INDEX: "1"
+      POD_COUNT: "3"
+      KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
+      KAFKA_TOPIC: events
+      USERS_TOTAL: "1000"
+      EVENTS_PER_SEC: "20"
+      POISON_RATE: "0.02"
+      KEY_MODE: user_id
+      RUN_SECONDS: "0"
+      FLUSH_TIMEOUT: "30"
+      LOG_LEVEL: INFO
+    stop_grace_period: 45s
 
   producer-2:
-    <<: *producer-common
+    build:
+      context: .
+      dockerfile: Dockerfile.producer
+    image: event-pipeline/producer:latest
+    container_name: producer-2
+    restart: unless-stopped
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
     environment:
-      <<: *producer-env
       POD_INDEX: "2"
-
+      POD_COUNT: "3"
+      KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
+      KAFKA_TOPIC: events
+      USERS_TOTAL: "1000"
+      EVENTS_PER_SEC: "20"
+      POISON_RATE: "0.02"
+      KEY_MODE: user_id
+      RUN_SECONDS: "0"
+      FLUSH_TIMEOUT: "30"
+      LOG_LEVEL: INFO
+    stop_grace_period: 45s
 
 volumes:
   kafka-1-data:
