@@ -202,7 +202,80 @@ services:
       LOG_LEVEL: INFO
     stop_grace_period: 45s
 
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: events
+      POSTGRES_USER: events
+      POSTGRES_PASSWORD: events
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U events -d events"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "5432:5432"
+
+
+  consumer-0:
+    build:
+      context: .
+      dockerfile: Dockerfile.consumer
+    container_name: consumer-0
+    environment:
+      KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
+      CONSUMER_GROUP: events-processor
+      CONSUMER_ID: "0"
+      PROCESSING_DELAY_MS: "50"
+      MAX_ATTEMPTS: "3"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-1:
+        condition: service_healthy
+    restart: unless-stopped
+
+  consumer-1:
+    build:
+      context: .
+      dockerfile: Dockerfile.consumer
+    container_name: consumer-1
+    environment:
+      KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
+      CONSUMER_GROUP: events-processor
+      CONSUMER_ID: "1"
+      PROCESSING_DELAY_MS: "50"
+      MAX_ATTEMPTS: "3"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-1:
+        condition: service_healthy
+    restart: unless-stopped
+
+
+  consumer-2:
+    build:
+      context: .
+      dockerfile: Dockerfile.consumer
+    container_name: consumer-2
+    environment:
+      KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
+      CONSUMER_GROUP: events-processor
+      CONSUMER_ID: "2"
+      PROCESSING_DELAY_MS: "50"
+      MAX_ATTEMPTS: "3"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-1:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   kafka-1-data:
   kafka-2-data:
   kafka-3-data:
+  pg-data:
