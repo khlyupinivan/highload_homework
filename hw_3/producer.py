@@ -85,23 +85,16 @@ def on_delivery(err, msg) -> None:
 
 def make_producer() -> Producer:
     cfg = {
-        "bootstrap.servers": BOOTSTRAP,
-        "client.id": f"producer-{POD_INDEX}",
-        # durability + идемпотентность
-        "acks": "all",
-        "enable.idempotence": True,
-        "max.in.flight.requests.per.connection": 5,
-        "retries": 10,
-        "retry.backoff.ms": 200,
-        "delivery.timeout.ms": 120000,
-        "request.timeout.ms": 30000,
-        # буферизация
-        "linger.ms": 20,
-        "batch.size": 32768,
-        "buffer.memory": 32 * 1024 * 1024,
-        # ошибки в лог
-        "error_cb": lambda e: LOG.error("kafka error: %s", e),
-        "stats_cb": lambda s: LOG.debug("kafka stats: %s", json.loads(s).get("msg_cnt", "?")),
+    'bootstrap.servers': 'kafka-1:9092,kafka-2:9092,kafka-3:9092',
+    'message.timeout.ms': 10000,
+    'queue.buffering.max.messages': 100000,
+    'queue.buffering.max.kbytes': 32768,
+    'queue.buffering.max.ms': 5.0,
+    'batch.num.messages': 10000,
+    'acks': 'all',
+    'enable.idempotence': True,
+    'compression.type': 'snappy',
+    'retries': 5,
     }
     return Producer(cfg)
 
@@ -197,8 +190,7 @@ def main() -> int:
         LOG.info("flush ok: все буферизованные сообщения подтверждены")
     left = _producer.flush(0)
     if left:
-        LOG.error("после close осталось неотправленных: %d", left)
-    _producer.close()
+        LOG.error("после flush осталось неотправленных: %d", left)
 
     LOG.info("итог: sent=%d acked=%d failed=%d users_touched=%d seq_max=%d",
              _stats["sent"], _stats["acked"], _stats["failed"], len(_seq),
