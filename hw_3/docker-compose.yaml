@@ -19,10 +19,28 @@ x-kafka-common: &kafka-common
     KAFKA_LOG_DIRS: /var/lib/kafka/data
     KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
     KAFKA_JVM_PERFORMANCE_OPTS: -XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35
+
+x-producer-common: &producer-common
+  build:
+    context: .
+    dockerfile: Dockerfile.producer
+  image: event-pipeline/producer:latest
+  restart: unless-stopped
   depends_on:
-    - kafka-1
-    - kafka-2
-    - kafka-3
+    kafka-init:
+      condition: service_completed_successfully
+  environment: &producer-env
+    KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
+    KAFKA_TOPIC: events
+    POD_COUNT: "3"
+    USERS_TOTAL: "1000"
+    EVENTS_PER_SEC: "20"
+    POISON_RATE: "0.02"
+    KEY_MODE: user_id
+    RUN_SECONDS: "0"
+    FLUSH_TIMEOUT: "30"
+    LOG_LEVEL: INFO
+  stop_grace_period: 45s
 
 services:
   kafka-1:
@@ -129,32 +147,25 @@ services:
         echo "--- итог ---"
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$$BOOTSTRAP" --describe --topic events
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$$BOOTSTRAP" --describe --topic events.dlt
-    
-  producer:
-    build:
-      context: .
-      dockerfile: Dockerfile.producer
-    image: event-pipeline/producer:latest
-    restart: unless-stopped
-    depends_on:
-      kafka-init:
-        condition: service_completed_successfully
+
+  producer-0:
+    <<: *producer-common
     environment:
-      KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
-      KAFKA_TOPIC: events
-      POD_COUNT: "3"
-      USERS_TOTAL: "1000"
-      EVENTS_PER_SEC: "20"
-      POISON_RATE: "0.02"
-      KEY_MODE: user_id
-      RUN_SECONDS: "0"
-      FLUSH_TIMEOUT: "30"
-      LOG_LEVEL: INFO
-      # POD_INDEX подставляется через команду
-    stop_grace_period: 45s
-    deploy:
-      replicas: 3
-    command: ["sh", "-c", "POD_INDEX=$${HOSTNAME##*-} exec python -u producer.py"]
+      <<: *producer-env
+      POD_INDEX: "0"
+
+  producer-1:
+    <<: *producer-common
+    environment:
+      <<: *producer-env
+      POD_INDEX: "1"
+
+  producer-2:
+    <<: *producer-common
+    environment:
+      <<: *producer-env
+      POD_INDEX: "2"
+
 
 volumes:
   kafka-1-data:
