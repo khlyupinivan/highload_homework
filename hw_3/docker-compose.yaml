@@ -136,7 +136,7 @@ services:
       dockerfile: Dockerfile.producer
     image: event-pipeline/producer:latest
     container_name: producer-0
-    restart: unless-stopped
+    restart: "no"
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -146,10 +146,10 @@ services:
       KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
       KAFKA_TOPIC: events
       USERS_TOTAL: "1000"
-      EVENTS_PER_SEC: "20"
+      EVENTS_PER_SEC: "15"
       POISON_RATE: "0.02"
       KEY_MODE: user_id
-      RUN_SECONDS: "0"
+      RUN_SECONDS: "300"
       FLUSH_TIMEOUT: "30"
       LOG_LEVEL: INFO
     stop_grace_period: 45s
@@ -160,7 +160,7 @@ services:
       dockerfile: Dockerfile.producer
     image: event-pipeline/producer:latest
     container_name: producer-1
-    restart: unless-stopped
+    restart: "no"
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -170,10 +170,10 @@ services:
       KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
       KAFKA_TOPIC: events
       USERS_TOTAL: "1000"
-      EVENTS_PER_SEC: "20"
+      EVENTS_PER_SEC: "15"
       POISON_RATE: "0.02"
       KEY_MODE: user_id
-      RUN_SECONDS: "0"
+      RUN_SECONDS: "300"
       FLUSH_TIMEOUT: "30"
       LOG_LEVEL: INFO
     stop_grace_period: 45s
@@ -184,7 +184,7 @@ services:
       dockerfile: Dockerfile.producer
     image: event-pipeline/producer:latest
     container_name: producer-2
-    restart: unless-stopped
+    restart: "no"
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -194,10 +194,10 @@ services:
       KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
       KAFKA_TOPIC: events
       USERS_TOTAL: "1000"
-      EVENTS_PER_SEC: "20"
+      EVENTS_PER_SEC: "15"
       POISON_RATE: "0.02"
       KEY_MODE: user_id
-      RUN_SECONDS: "0"
+      RUN_SECONDS: "300"
       FLUSH_TIMEOUT: "30"
       LOG_LEVEL: INFO
     stop_grace_period: 45s
@@ -235,7 +235,7 @@ services:
         condition: service_healthy
       kafka-1:
         condition: service_healthy
-    restart: unless-stopped
+    restart: "no"
 
   consumer-1:
     build:
@@ -253,7 +253,7 @@ services:
         condition: service_healthy
       kafka-1:
         condition: service_healthy
-    restart: unless-stopped
+    restart: "no"
 
 
   consumer-2:
@@ -272,7 +272,7 @@ services:
         condition: service_healthy
       kafka-1:
         condition: service_healthy
-    restart: unless-stopped
+    restart: "no"
 
 volumes:
   kafka-1-data:
