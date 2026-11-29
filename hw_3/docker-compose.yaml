@@ -146,10 +146,10 @@ services:
       KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
       KAFKA_TOPIC: events
       USERS_TOTAL: "1000"
-      EVENTS_PER_SEC: "15"
+      EVENTS_PER_SEC: "${EVENTS_PER_SEC:-15}"
       POISON_RATE: "0.02"
-      KEY_MODE: user_id
-      RUN_SECONDS: "300"
+      KEY_MODE: "${KEY_MODE:-user_id}"
+      RUN_SECONDS: "${RUN_SECONDS:-30}"
       FLUSH_TIMEOUT: "30"
       LOG_LEVEL: INFO
     stop_grace_period: 45s
@@ -170,10 +170,10 @@ services:
       KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
       KAFKA_TOPIC: events
       USERS_TOTAL: "1000"
-      EVENTS_PER_SEC: "15"
+      EVENTS_PER_SEC: "${EVENTS_PER_SEC:-15}"
       POISON_RATE: "0.02"
-      KEY_MODE: user_id
-      RUN_SECONDS: "300"
+      KEY_MODE: "${KEY_MODE:-user_id}"
+      RUN_SECONDS: "${RUN_SECONDS:-30}"
       FLUSH_TIMEOUT: "30"
       LOG_LEVEL: INFO
     stop_grace_period: 45s
@@ -194,10 +194,10 @@ services:
       KAFKA_BOOTSTRAP: kafka-1:9092,kafka-2:9092,kafka-3:9092
       KAFKA_TOPIC: events
       USERS_TOTAL: "1000"
-      EVENTS_PER_SEC: "15"
+      EVENTS_PER_SEC: "${EVENTS_PER_SEC:-15}"
       POISON_RATE: "0.02"
-      KEY_MODE: user_id
-      RUN_SECONDS: "300"
+      KEY_MODE: "${KEY_MODE:-user_id}"
+      RUN_SECONDS: "${RUN_SECONDS:-30}"
       FLUSH_TIMEOUT: "30"
       LOG_LEVEL: INFO
     stop_grace_period: 45s
