@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Кластер HDFS поднялся и настроен так, как требует задание.
+# Кластер HDFS поднялся и данные загружены.
 set -uo pipefail
 
 fail=0
 ok()  { echo "  OK   $*"; }
 bad() { echo "  FAIL $*"; fail=1; }
+
+json_field() { # json_field <файл> <поле>
+  python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])" "$1" "$2"
+}
 
 echo "== 1. NameNode отвечает =="
 if hdfs dfsadmin -safemode get > /dev/null 2>&1; then
@@ -93,7 +97,164 @@ for dir in /data/input /data/output /tmp; do
   fi
 done
 
-echo "== 5. Гигиена репозитория =="
+echo "== 5. Данные в HDFS =="
+DATA_PATH=/data/input/events.csv
+STATS=/work/docs/experiments/ingest.json
+TARGET_MB="${EVENTS_TARGET_MB:-200}"
+
+echo "  ... ждём, пока init-сервис положит файл в HDFS (генерация ~1-2 минуты)"
+data_ready=0
+for i in $(seq 1 120); do
+  if hdfs dfs -test -e "$DATA_PATH"; then
+    data_ready=1
+    break
+  fi
+  if [ "$(( i % 10 ))" = "0" ]; then
+    echo "  ... ещё ждём: $(( i * 2 )) с"
+  fi
+  sleep 2
+done
+
+if [ "$data_ready" = "0" ]; then
+  bad "за 4 минуты в HDFS так и не появился $DATA_PATH — init-сервис упал. Смотрите: docker compose logs hdfs-init"
+else
+  ok "файл $DATA_PATH есть в HDFS"
+
+  for _ in $(seq 1 60); do
+    if [ -f "$STATS" ]; then
+      break
+    fi
+    sleep 2
+  done
+
+  tmp=/tmp/check_events.csv
+  if ! hdfs dfs -get -f "$DATA_PATH" "$tmp" 2>/dev/null; then
+    bad "не удалось скачать $DATA_PATH из HDFS"
+  else
+    bytes=$(wc -c < "$tmp")
+    rows=$(wc -l < "$tmp")
+    sha=$(sha256sum "$tmp" | awk '{print $1}')
+    target_bytes=$(awk -v mb="$TARGET_MB" 'BEGIN { printf "%d", mb * 1024 * 1024 }')
+
+    if [ "$bytes" -ge "$target_bytes" ]; then
+      ok "размер файла: $bytes байт (нужно >= $target_bytes)"
+    else
+      bad "размер файла: $bytes байт, нужно >= $target_bytes"
+    fi
+
+    if [ "$rows" -gt 100000 ]; then
+      ok "строк в файле: $rows"
+    else
+      bad "строк в файле: $rows — подозрительно мало"
+    fi
+
+    if [ -f "$STATS" ]; then
+      stats_bytes=$(json_field "$STATS" bytes)
+      stats_sha=$(json_field "$STATS" sha256)
+      if [ "$stats_bytes" = "$bytes" ] && [ "$stats_sha" = "$sha" ]; then
+        ok "sha256 и размер совпадают с docs/experiments/ingest.json"
+      else
+        bad "файл в HDFS не совпадает с ingest.json (в json: $stats_bytes байт, $stats_sha)"
+      fi
+    else
+      bad "нет $STATS — init-сервис не записал статистику"
+    fi
+
+    sample_out=$(python3 /work/scripts/check/validate_events.py "$tmp" 5000 || true)
+    sampled=$(printf '%s\n' "$sample_out" | sed -n 's/^sampled=//p')
+    bad_lines=$(printf '%s\n' "$sample_out" | sed -n 's/^bad=//p')
+    types=$(printf '%s\n' "$sample_out" | sed -n 's/^types=//p')
+    zero_bad=$(printf '%s\n' "$sample_out" | sed -n 's/^zero_violations=//p')
+    min_ts=$(printf '%s\n' "$sample_out" | sed -n 's/^min_ts=//p')
+    max_ts=$(printf '%s\n' "$sample_out" | sed -n 's/^max_ts=//p')
+
+    allowed_bad=$(( ${sampled:-0} / 100 ))
+    if [ "${bad_lines:-0}" -le "$allowed_bad" ]; then
+      ok "битых строк в выборке: ${bad_lines:-0} из ${sampled:-0} (допустимо <= 1%)"
+    else
+      bad "битых строк в выборке: ${bad_lines:-0} из ${sampled:-0} — больше 1%"
+    fi
+
+    if [ "${types:-0}" = "5" ]; then
+      ok "в выборке встречаются все 5 типов событий"
+    else
+      bad "типов событий в выборке: ${types:-?}, ожидалось 5"
+    fi
+
+    if [ "${zero_bad:-1}" = "0" ]; then
+      ok "у view/click amount = 0"
+    else
+      bad "у view/click ненулевой amount в ${zero_bad} строках"
+    fi
+
+    if [[ "$min_ts" > "2026-08-31" && "$max_ts" < "2026-12-02" ]]; then
+      ok "даты в пределах трёх месяцев: $min_ts .. $max_ts"
+    else
+      bad "даты вне диапазона трёх месяцев: $min_ts .. $max_ts"
+    fi
+
+    # Блоки и реплики: ровно столько блоков, сколько получается из размера файла.
+    expected_blocks=$(( (bytes + 16777215) / 16777216 ))
+    fsck_out=$(hdfs fsck "$DATA_PATH" -files -blocks -locations 2>&1 || true)
+
+    fsck_status=$(printf '%s\n' "$fsck_out" | sed -n 's/^Status: //p' | head -n1)
+    under=$(printf '%s\n' "$fsck_out" | sed -n 's/^[[:space:]]*Under-replicated blocks:[[:space:]]*\([0-9]*\).*/\1/p' | head -n1)
+    missing=$(printf '%s\n' "$fsck_out" | sed -n 's/^[[:space:]]*Missing blocks:[[:space:]]*\([0-9]*\).*/\1/p' | head -n1)
+    dn_count=$(printf '%s\n' "$fsck_out" | sed -n 's/^[[:space:]]*Number of data-nodes:[[:space:]]*\([0-9]*\).*/\1/p' | head -n1)
+    fsck_blocks=$(printf '%s\n' "$fsck_out" | sed -n 's/^[[:space:]]*Total blocks (validated):[[:space:]]*\([0-9]*\).*/\1/p' | head -n1)
+    # Строки блоков выглядят как "0. BP-...", "1. BP-...", "2. BP-..." —
+    # поэтому шаблон "[0-9]+\. BP-", а не "0.".
+    block_lines=$(printf '%s\n' "$fsck_out" | grep -cE '^[0-9]+\. BP-' || true)
+    wrong_repl=$(printf '%s\n' "$fsck_out" | grep -E '^[0-9]+\. BP-' | grep -vc 'Live_repl=3' || true)
+    dn_unique=$(printf '%s\n' "$fsck_out" | grep -o 'DatanodeInfoWithStorage\[[0-9.]*' | sed 's/.*\[//' | sort -u | wc -l | tr -d ' ')
+
+    if [ "$fsck_status" = "HEALTHY" ]; then
+      ok "fsck: Status = HEALTHY"
+    else
+      bad "fsck: Status = ${fsck_status:-?}, ожидалось HEALTHY"
+    fi
+
+    if [ "${fsck_blocks:-0}" = "$expected_blocks" ]; then
+      ok "fsck: блоков ${fsck_blocks} (ровно ceil(${bytes} / 16 МБ))"
+    else
+      bad "fsck: блоков ${fsck_blocks:-?}, ожидалось ${expected_blocks}"
+    fi
+
+    if [ "${block_lines:-0}" = "${fsck_blocks:-0}" ]; then
+      ok "в отчёте перечислены все ${block_lines} блоков"
+    else
+      bad "в отчёте ${block_lines:-?} строк блоков, а валидировано ${fsck_blocks:-?}"
+    fi
+
+    if [ "${expected_blocks:-0}" -gt 1 ]; then
+      ok "файл разбит на несколько блоков (${expected_blocks})"
+    else
+      bad "файл уместился в один блок — при таком размере это неинтересно для эксперимента E4"
+    fi
+
+    if [ "${wrong_repl:-1}" = "0" ]; then
+      ok "у каждого блока Live_repl = 3"
+    else
+      bad "у ${wrong_repl} блоков реплик не 3"
+    fi
+
+    if [ "${under:-1}" = "0" ] && [ "${missing:-1}" = "0" ]; then
+      ok "under-replicated = 0, missing = 0"
+    else
+      bad "under-replicated = ${under:-?}, missing = ${missing:-?}"
+    fi
+
+    if [ "${dn_count:-0}" = "3" ] && [ "${dn_unique:-0}" = "3" ]; then
+      ok "реплики лежат на трёх разных DataNode"
+    else
+      bad "DataNode в отчёте: ${dn_count:-?}, уникальных адресов: ${dn_unique:-?}"
+    fi
+
+    rm -f "$tmp"
+  fi
+fi
+
+echo "== 6. Гигиена репозитория =="
 if grep -Eq 'image:[[:space:]]+[^[:space:]]+:latest' /work/docker-compose.yml; then
   bad "в docker-compose.yml найден образ с тегом :latest"
 else

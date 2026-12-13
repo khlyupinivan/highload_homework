@@ -1,15 +1,14 @@
 name: hw4
 
-# Общая часть для всех контейнеров Hadoop: один и тот же образ + конфиг HDFS.
-# Конфиг монтируем в /etc/hadoop-conf и явно указываем его через HADOOP_CONF_DIR,
-# чтобы не зависеть от того, куда образ положил свои файлы.
+# Общая часть для всех контейнеров Hadoop: один и тот же образ и один и тот же
+# конфиг HDFS (монтируем в /etc/hadoop-conf). Переменные окружения — в
+# docker/hadoop/hadoop.env, чтобы не дублировать их в каждом сервисе.
 x-hadoop: &hadoop
   image: hw4/hadoop:3.3.6
   build:
     context: ./docker/hadoop
-  environment:
-    HADOOP_CONF_DIR: /etc/hadoop-conf
-    HADOOP_USER_NAME: root
+  env_file:
+    - ./docker/hadoop/hadoop.env
 
 services:
   # ---------------------------------------------------------------------------
@@ -82,14 +81,17 @@ services:
       - datanode_3_data:/data/datanode
 
   # ---------------------------------------------------------------------------
-  # Init-сервис: один раз создаёт каталоги в HDFS и завершается (Exited 0).
-  # Никакой ручной настройки после `docker compose up` не нужно.
+  # Init-сервис: создаёт каталоги в HDFS, а если файла событий ещё нет —
+  # генерирует его (~200 МБ) и загружает. Завершается с кодом 0.
   # ---------------------------------------------------------------------------
   hdfs-init:
     <<: *hadoop
     container_name: hw4-hdfs-init
     restart: "no"
     command: ["bash", "/work/part1-hadoop/hdfs/init-hdfs.sh"]
+    environment:
+      EVENTS_TARGET_MB: "${EVENTS_TARGET_MB:-200}"
+      EVENTS_BAD_RATE: "${EVENTS_BAD_RATE:-0.002}"
     depends_on:
       namenode:
         condition: service_healthy
@@ -98,14 +100,29 @@ services:
       - .:/work
 
   # ---------------------------------------------------------------------------
-  # Проверка этапа. Не поднимается вместе с `up`: запускается только явно
-  #   docker compose --profile check run --rm hdfs-check
+  # Проверки первой части. Не поднимаются вместе с `up` — только явно:
+  #   docker compose --profile check run --rm hdfs-check   # гейт этапа 1-2
+  #   docker compose --profile check run --rm fsck-report  # отчёт для скриншота
   # ---------------------------------------------------------------------------
   hdfs-check:
     <<: *hadoop
     profiles: ["check"]
     restart: "no"
     command: ["bash", "/work/scripts/check/part1.sh"]
+    environment:
+      EVENTS_TARGET_MB: "${EVENTS_TARGET_MB:-200}"
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
+  fsck-report:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/part1-hadoop/scripts/fsck_report.sh"]
     depends_on:
       namenode:
         condition: service_healthy
