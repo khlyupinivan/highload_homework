@@ -130,6 +130,32 @@ services:
       - ./docker/hadoop/conf:/etc/hadoop-conf:ro
       - .:/work
 
+  # MapReduce-задача: два прогона (с combiner и без) + счётчики.
+  mr-job:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/part1-hadoop/scripts/run_job.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
+  # Проверка задачи.
+  mr-check:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/scripts/check/mr.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
 volumes:
   namenode_data:
   datanode_1_data:
