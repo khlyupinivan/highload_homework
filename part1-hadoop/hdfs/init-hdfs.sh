@@ -31,6 +31,13 @@ done
 if hdfs dfs -test -e "$HDFS_PATH"; then
   echo "[init] $HDFS_PATH уже лежит в HDFS — генерировать не нужно"
 else
+  # Понятная ошибка вместо "can't open file", если файл не попал в репозиторий.
+  if [ ! -f /work/part1-hadoop/data/generate_events.py ]; then
+    echo "[init] ОШИБКА: нет /work/part1-hadoop/data/generate_events.py" >&2
+    echo "[init] проверьте, что файл закоммичен (git ls-files part1-hadoop/data)" >&2
+    exit 1
+  fi
+
   echo "[init] генерирую события (~${TARGET_MB} МБ, битых строк: ${BAD_RATE})..."
   python3 /work/part1-hadoop/data/generate_events.py \
     --out "$LOCAL" \
