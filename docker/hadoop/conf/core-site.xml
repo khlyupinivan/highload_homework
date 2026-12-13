@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="configuration.xsl"?>
+<!--
+  Где HDFS и кто в нём su.
+  Адрес namenode совпадает с именем сервиса в docker-compose.yml,
+  DataNode-ы и клиенты находят его по DNS Docker.
+-->
+<configuration>
+  <property>
+    <name>fs.defaultFS</name>
+    <value>hdfs://namenode:9000</value>
+  </property>
+
+  <!-- В веб-интерфейсе HDFS показывать файлы от имени root -->
+  <property>
+    <name>hadoop.http.staticuser.user</name>
+    <value>root</value>
+  </property>
+</configuration>

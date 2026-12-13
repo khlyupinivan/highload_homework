@@ -1,0 +1,120 @@
+name: hw4
+
+# Общая часть для всех контейнеров Hadoop: один и тот же образ + конфиг HDFS.
+# Конфиг монтируем в /etc/hadoop-conf и явно указываем его через HADOOP_CONF_DIR,
+# чтобы не зависеть от того, куда образ положил свои файлы.
+x-hadoop: &hadoop
+  image: hw4/hadoop:3.3.6
+  build:
+    context: ./docker/hadoop
+  environment:
+    HADOOP_CONF_DIR: /etc/hadoop-conf
+    HADOOP_USER_NAME: root
+
+services:
+  # ---------------------------------------------------------------------------
+  # NameNode: хранит метаданные HDFS. При первом старте сам форматирует хранилище.
+  # ---------------------------------------------------------------------------
+  namenode:
+    <<: *hadoop
+    container_name: hw4-namenode
+    hostname: namenode
+    command:
+      - bash
+      - -lc
+      - |
+        if [ ! -f /data/namenode/current/VERSION ]; then
+          echo "[namenode] метаданных нет — форматируем хранилище"
+          hdfs namenode -format -force
+        fi
+        exec hdfs namenode
+    ports:
+      - "9870:9870" # веб-интерфейс
+      - "9000:9000" # RPC (нужен клиентам HDFS)
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - namenode_data:/data/namenode
+    healthcheck:
+      test: ["CMD-SHELL", "hdfs dfsadmin -safemode get > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
+  # ---------------------------------------------------------------------------
+  # Три DataNode: хранят блоки. Каждый со своим volume, чтобы блоки лежали
+  # на разных «дисках» — иначе репликация 3 не имеет смысла.
+  # ---------------------------------------------------------------------------
+  datanode-1:
+    <<: *hadoop
+    container_name: hw4-datanode-1
+    hostname: datanode-1
+    command: ["bash", "-lc", "mkdir -p /data/datanode && exec hdfs datanode"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - datanode_1_data:/data/datanode
+
+  datanode-2:
+    <<: *hadoop
+    container_name: hw4-datanode-2
+    hostname: datanode-2
+    command: ["bash", "-lc", "mkdir -p /data/datanode && exec hdfs datanode"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - datanode_2_data:/data/datanode
+
+  datanode-3:
+    <<: *hadoop
+    container_name: hw4-datanode-3
+    hostname: datanode-3
+    command: ["bash", "-lc", "mkdir -p /data/datanode && exec hdfs datanode"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - datanode_3_data:/data/datanode
+
+  # ---------------------------------------------------------------------------
+  # Init-сервис: один раз создаёт каталоги в HDFS и завершается (Exited 0).
+  # Никакой ручной настройки после `docker compose up` не нужно.
+  # ---------------------------------------------------------------------------
+  hdfs-init:
+    <<: *hadoop
+    container_name: hw4-hdfs-init
+    restart: "no"
+    command: ["bash", "/work/part1-hadoop/hdfs/init-hdfs.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
+  # ---------------------------------------------------------------------------
+  # Проверка этапа. Не поднимается вместе с `up`: запускается только явно
+  #   docker compose --profile check run --rm hdfs-check
+  # ---------------------------------------------------------------------------
+  hdfs-check:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/scripts/check/part1.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
+volumes:
+  namenode_data:
+  datanode_1_data:
+  datanode_2_data:
+  datanode_3_data:
