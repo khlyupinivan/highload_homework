@@ -2,7 +2,7 @@
 """Mapper для Hadoop Streaming.
 
 Читает строки CSV: event_id,user_id,type,produced_at,amount.
-Хорошая строка превращается в "type\t1\tamount" (count=1 — чтобы reducer
+Хорошая строка превращается в "type\t1\tamount" (count=1 - чтобы reducer
 работал одинаково и с combiner, и без него).
 Битая строка не роняет задачу: пишем в счётчик EventStats/MALFORMED_LINES
 и идём дальше.

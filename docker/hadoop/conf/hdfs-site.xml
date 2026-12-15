@@ -50,4 +50,11 @@
     <name>dfs.namenode.replication.interval</name>
     <value>3</value>
   </property>
+
+  <!-- Ускоряем обнаружение «мёртвого» DataNode. 
+       Сам heartbeat.interval оставляем стандартным. -->
+  <property>
+    <name>dfs.namenode.heartbeat.recheck-interval</name>
+    <value>10000</value>
+  </property>
 </configuration>

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# MapReduce-задача и сравнение прогонов с combiner и без.
+# MapReduce-задача и сравнение прогонов с combiner и без
 set -uo pipefail
+
+source /work/part1-hadoop/scripts/lib.sh
 
 fail=0
 ok()  { echo "  OK   $*"; }
 bad() { echo "  FAIL $*"; fail=1; }
 
-MR=/work/part1-hadoop/mapreduce
 MINI=/work/part1-hadoop/tests/mini_events.csv
 EXPECTED=/work/part1-hadoop/tests/expected_aggs.tsv
 DOCS=/work/docs/experiments
@@ -17,35 +18,32 @@ jget() {
   python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d[sys.argv[2]][sys.argv[3]])" "$1" "$2" "$3"
 }
 
-counter_from_log() {
-  sed -n "s/.*$2=\([0-9]*\).*/\1/p" "$1" | sort -n | tail -n1
-}
-
-STREAMING_JAR="$(hadoop classpath 2>/dev/null | tr ':' '\n' \
-  | grep -E 'hadoop-streaming-[0-9][^/]*\.jar$' | grep -v 'sources' | head -n1 || true)"
-if [ -z "$STREAMING_JAR" ] || [ ! -f "$STREAMING_JAR" ]; then
-  STREAMING_JAR="$(find /opt /usr/local /usr/share -maxdepth 7 -name 'hadoop-streaming-[0-9]*.jar' 2>/dev/null \
-    | grep -v 'sources' | head -n1 || true)"
-fi
+STREAMING_JAR="$(find_streaming_jar)"
 
 echo "== 1. Задача на мини-фикстуре =="
-if [ -z "$STREAMING_JAR" ] || [ ! -f "$STREAMING_JAR" ]; then
+if [ ! -f "$MINI" ] || [ ! -f "$EXPECTED" ]; then
+  bad "в /work нет тестовых файлов - они должны лежать в репозитории:"
+  echo "       $MINI"
+  echo "       $EXPECTED"
+  echo "       (git ls-files part1-hadoop/tests). Что видно в каталоге:"
+  ls -la /work/part1-hadoop/tests 2>&1 || true
+elif [ -z "$STREAMING_JAR" ] || [ ! -f "$STREAMING_JAR" ]; then
   bad "не нашёл hadoop-streaming jar"
 else
   hdfs dfs -mkdir -p /data/input/mini
   hdfs dfs -put -f "$MINI" /data/input/mini/mini_events.csv
-  hdfs dfs -rm -r -f /data/output/mini_check > /dev/null 2>&1 || true
+
+  local_sha=$(sha256sum "$MINI" | awk '{print $1}')
+  remote_sha=$(hdfs dfs -cat /data/input/mini/mini_events.csv 2>/dev/null | sha256sum | awk '{print $1}')
+  if [ "$local_sha" = "$remote_sha" ]; then
+    ok "фикстура в HDFS совпадает с файлом из репозитория"
+  else
+    bad "фикстура в HDFS не совпадает с part1-hadoop/tests/mini_events.csv"
+  fi
 
   mini_log=/tmp/mini_check.log
-  if hadoop jar "$STREAMING_JAR" \
-      -D mapreduce.framework.name=local \
-      -D mapreduce.job.reduces=1 \
-      -files "$MR/mapper.py,$MR/reducer.py,$MR/combiner.py" \
-      -input /data/input/mini/mini_events.csv \
-      -output /data/output/mini_check \
-      -mapper "python3 mapper.py" \
-      -combiner "python3 combiner.py" \
-      -reducer "python3 reducer.py" > "$mini_log" 2>&1; then
+  if run_streaming_job /data/input/mini/mini_events.csv /data/output/mini_check \
+      -combiner "python3 combiner.py" > "$mini_log" 2>&1; then
     ok "мини-задача завершилась успешно"
   else
     bad "мини-задача упала (лог: $mini_log внутри контейнера)"
@@ -60,14 +58,14 @@ else
     diff /tmp/mini_out.tsv "$EXPECTED" || true
   fi
 
-  malformed_mini="$(counter_from_log "$mini_log" "MALFORMED_LINES")"
+  malformed_mini="$(counter_max "$mini_log" "MALFORMED_LINES")"
   if [ "${malformed_mini:-x}" = "3" ]; then
     ok "Counter MALFORMED_LINES на фикстуре = 3 (все три битые строки посчитаны)"
   else
     bad "Counter MALFORMED_LINES на фикстуре = ${malformed_mini:-?}, ожидалось 3"
   fi
 
-  combine_out_mini="$(counter_from_log "$mini_log" "Combine output records")"
+  combine_out_mini="$(counter_max "$mini_log" "Combine output records")"
   if [ "${combine_out_mini:-0}" -gt 0 ] 2>/dev/null; then
     ok "combiner реально работал (Combine output records = $combine_out_mini)"
   else
@@ -77,7 +75,7 @@ fi
 
 echo "== 2. Артефакты полного прогона =="
 if [ ! -f "$JSON" ]; then
-  bad "нет $JSON — сначала запустите: docker compose --profile check run --rm mr-job"
+  bad "нет $JSON - сначала запустите: docker compose --profile check run --rm mr-job"
 else
   map_output_w=$(jget "$JSON" with_combiner map_output)
   reduce_input_w=$(jget "$JSON" with_combiner reduce_input)
@@ -153,10 +151,10 @@ else
         bad "сумма количеств ($counted) + битые ($malformed_w) != строк в файле ($rows)"
       fi
     else
-      bad "нет $INGEST — не могу сверить число строк"
+      bad "нет $INGEST - не могу сверить число строк"
     fi
   else
-    bad "нет $DOCS/events_agg.tsv — прогон не сохранил результат"
+    bad "нет $DOCS/events_agg.tsv - прогон не сохранил результат"
   fi
 fi
 

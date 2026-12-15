@@ -116,7 +116,7 @@ for i in $(seq 1 120); do
 done
 
 if [ "$data_ready" = "0" ]; then
-  bad "за 4 минуты в HDFS так и не появился $DATA_PATH — init-сервис упал. Смотрите: docker compose logs hdfs-init"
+  bad "за 4 минуты в HDFS так и не появился $DATA_PATH - init-сервис упал. Смотрите: docker compose logs hdfs-init"
 else
   ok "файл $DATA_PATH есть в HDFS"
 
@@ -145,7 +145,7 @@ else
     if [ "$rows" -gt 100000 ]; then
       ok "строк в файле: $rows"
     else
-      bad "строк в файле: $rows — подозрительно мало"
+      bad "строк в файле: $rows - подозрительно мало"
     fi
 
     if [ -f "$STATS" ]; then
@@ -157,7 +157,7 @@ else
         bad "файл в HDFS не совпадает с ingest.json (в json: $stats_bytes байт, $stats_sha)"
       fi
     else
-      bad "нет $STATS — init-сервис не записал статистику"
+      bad "нет $STATS - init-сервис не записал статистику"
     fi
 
     sample_out=$(python3 /work/scripts/check/validate_events.py "$tmp" 5000 || true)
@@ -172,7 +172,7 @@ else
     if [ "${bad_lines:-0}" -le "$allowed_bad" ]; then
       ok "битых строк в выборке: ${bad_lines:-0} из ${sampled:-0} (допустимо <= 1%)"
     else
-      bad "битых строк в выборке: ${bad_lines:-0} из ${sampled:-0} — больше 1%"
+      bad "битых строк в выборке: ${bad_lines:-0} из ${sampled:-0} - больше 1%"
     fi
 
     if [ "${types:-0}" = "5" ]; then
@@ -202,7 +202,7 @@ else
     missing=$(printf '%s\n' "$fsck_out" | sed -n 's/^[[:space:]]*Missing blocks:[[:space:]]*\([0-9]*\).*/\1/p' | head -n1)
     dn_count=$(printf '%s\n' "$fsck_out" | sed -n 's/^[[:space:]]*Number of data-nodes:[[:space:]]*\([0-9]*\).*/\1/p' | head -n1)
     fsck_blocks=$(printf '%s\n' "$fsck_out" | sed -n 's/^[[:space:]]*Total blocks (validated):[[:space:]]*\([0-9]*\).*/\1/p' | head -n1)
-    # Строки блоков выглядят как "0. BP-...", "1. BP-...", "2. BP-..." —
+    # Строки блоков выглядят как "0. BP-...", "1. BP-...", "2. BP-..." - 
     # поэтому шаблон "[0-9]+\. BP-", а не "0.".
     block_lines=$(printf '%s\n' "$fsck_out" | grep -cE '^[0-9]+\. BP-' || true)
     wrong_repl=$(printf '%s\n' "$fsck_out" | grep -E '^[0-9]+\. BP-' | grep -vc 'Live_repl=3' || true)
@@ -229,7 +229,7 @@ else
     if [ "${expected_blocks:-0}" -gt 1 ]; then
       ok "файл разбит на несколько блоков (${expected_blocks})"
     else
-      bad "файл уместился в один блок — при таком размере это неинтересно для эксперимента E4"
+      bad "файл уместился в один блок - при таком размере это неинтересно для эксперимента E4"
     fi
 
     if [ "${wrong_repl:-1}" = "0" ]; then

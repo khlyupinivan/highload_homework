@@ -156,6 +156,36 @@ services:
       - ./docker/hadoop/conf:/etc/hadoop-conf:ro
       - .:/work
 
+  # Эксперимент с отказом DataNode. Ему нужен Docker Engine, чтобы остановить
+  # и запустить контейнер datanode-3 (см. scripts/docker_ctl.py), поэтому
+  # пробрасываем docker.sock.
+  #   docker compose --profile check run --rm dn-experiment
+  dn-experiment:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/part1-hadoop/scripts/datanode_experiment.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  # Проверка артефактов эксперимента и того, что кластер вернулся в норму.
+  dn-check:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/scripts/check/dn.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
 volumes:
   namenode_data:
   datanode_1_data:

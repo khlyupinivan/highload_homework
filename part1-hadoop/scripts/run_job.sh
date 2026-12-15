@@ -2,69 +2,31 @@
 # Запускает MapReduce-задачу дважды на одном и том же входе
 set -euo pipefail
 
+source /work/part1-hadoop/scripts/lib.sh
+
 INPUT="${INPUT:-/data/input/events.csv}"
-MR_DIR=/work/part1-hadoop/mapreduce
 DOCS=/work/docs/experiments
 OUT_BASE=/data/output
 
 mkdir -p "$DOCS"
 
-find_streaming_jar() {
-  hadoop classpath 2>/dev/null \
-    | tr ':' '\n' \
-    | grep -E 'hadoop-streaming-[0-9][^/]*\.jar$' \
-    | grep -v 'sources' \
-    | head -n1
-}
-
-STREAMING_JAR="$(find_streaming_jar || true)"
-if [ -z "$STREAMING_JAR" ] || [ ! -f "$STREAMING_JAR" ]; then
-  STREAMING_JAR="$(find /opt /usr/local /usr/share -maxdepth 7 -name 'hadoop-streaming-[0-9]*.jar' 2>/dev/null \
-    | grep -v 'sources' | head -n1 || true)"
-fi
-if [ -z "$STREAMING_JAR" ] || [ ! -f "$STREAMING_JAR" ]; then
-  echo "[job] не нашёл hadoop-streaming jar — проверьте HADOOP_HOME" >&2
-  exit 1
-fi
-echo "[job] hadoop-streaming: $STREAMING_JAR"
-
-FILES="$MR_DIR/mapper.py,$MR_DIR/reducer.py,$MR_DIR/combiner.py"
-
-run_streaming() {
-  local out="$1"
-  shift
-  hdfs dfs -rm -r -f "$out" > /dev/null 2>&1 || true
-  hadoop jar "$STREAMING_JAR" \
-    -D mapreduce.framework.name=local \
-    -D mapreduce.job.reduces=1 \
-    -D mapreduce.job.name="$(basename "$out")" \
-    -files "$FILES" \
-    "$@" \
-    -input "$INPUT" \
-    -output "$out" \
-    -mapper "python3 mapper.py" \
-    -reducer "python3 reducer.py"
-}
+echo "[job] hadoop-streaming: $(find_streaming_jar)"
 
 echo "[job] прогон 1/2: с combiner"
-run_streaming "$OUT_BASE/events_with_combiner" -combiner "python3 combiner.py" \
+run_streaming_job "$INPUT" "$OUT_BASE/events_with_combiner" -combiner "python3 combiner.py" \
   2>&1 | tee "$DOCS/job_with_combiner.log"
 
 echo "[job] прогон 2/2: без combiner"
-run_streaming "$OUT_BASE/events_no_combiner" \
+run_streaming_job "$INPUT" "$OUT_BASE/events_no_combiner" \
   2>&1 | tee "$DOCS/job_no_combiner.log"
 
 # Счётчики
 WITH_LOG="$DOCS/job_with_combiner.log"
 NO_LOG="$DOCS/job_no_combiner.log"
 
-counter() {
-  sed -n "s/.*$2=\([0-9]*\).*/\1/p" "$1" | sort -n | tail -n1
-}
-
 value_or_zero() {
   local v
-  v="$(counter "$1" "$2")"
+  v="$(counter_max "$1" "$2")"
   echo "${v:-0}"
 }
 

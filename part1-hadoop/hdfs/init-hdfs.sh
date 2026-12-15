@@ -20,7 +20,7 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 
-# Если NameNode ещё в safemode — просто ждём выхода.
+# Если NameNode ещё в safemode - просто ждём выхода.
 hdfs dfsadmin -safemode wait || true
 
 for dir in /data /data/input /data/output /tmp; do
@@ -29,7 +29,7 @@ for dir in /data /data/input /data/output /tmp; do
 done
 
 if hdfs dfs -test -e "$HDFS_PATH"; then
-  echo "[init] $HDFS_PATH уже лежит в HDFS — генерировать не нужно"
+  echo "[init] $HDFS_PATH уже лежит в HDFS - генерировать не нужно"
 else
   # Понятная ошибка вместо "can't open file", если файл не попал в репозиторий.
   if [ ! -f /work/part1-hadoop/data/generate_events.py ]; then
