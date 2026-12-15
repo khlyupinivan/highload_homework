@@ -28,8 +28,9 @@ services:
         fi
         exec hdfs namenode
     ports:
-      - "9870:9870" # веб-интерфейс
-      - "9000:9000" # RPC (нужен клиентам HDFS)
+      - "9870:9870" # веб-интерфейс HDFS
+      # RPC (9000) наружу не публикуем: этот порт на хосте отдан ClickHouse.
+      # Контейнерам HDFS доступен по имени namenode:9000 внутри сети compose.
     volumes:
       - ./docker/hadoop/conf:/etc/hadoop-conf:ro
       - namenode_data:/data/namenode
@@ -186,8 +187,59 @@ services:
       - ./docker/hadoop/conf:/etc/hadoop-conf:ro
       - .:/work
 
+  # ---------------------------------------------------------------------------
+  # ClickHouse (часть 2).
+  #   * версия зафиксирована (не latest);
+  #   * данные — в named volume clickhouse_data;
+  #   * порты 8123 (HTTP) и 9000 (нативный протокол);
+  #   * SQL-файлы из part2-clickhouse/sql применяются при первом старте
+  #     на пустом volume в порядке имён: 01_schema.sql, 02_users.sql, ...
+  # ---------------------------------------------------------------------------
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    container_name: hw4-clickhouse
+    hostname: clickhouse
+    ports:
+      - "8123:8123" # HTTP
+      - "9000:9000" # нативный протокол (clickhouse-client)
+    environment:
+      # Пароль пользователя default задаётся в .env (CH_DEFAULT_PASSWORD).
+      # Образ сам создаст default с этим паролем; access management нужен,
+      # чтобы init-SQL мог создать analyst_ro и квоту.
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: "${CH_DEFAULT_PASSWORD:-change-me-please}"
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./part2-clickhouse/sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'clickhouse-client --user default --password "$$CLICKHOUSE_PASSWORD" --query "SELECT 1" > /dev/null 2>&1'
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  # Проверка части 2 (этап 5): схема, типы, пользователь, права, квота.
+  #   docker compose --profile check run --rm ch-check
+  ch-check:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    profiles: ["check"]
+    restart: "no"
+    entrypoint: ["bash", "/work/scripts/check/ch.sh"]
+    environment:
+      CH_DEFAULT_PASSWORD: "${CH_DEFAULT_PASSWORD:-change-me-please}"
+      CH_ANALYST_PASSWORD: "${CH_ANALYST_PASSWORD:-analyst_ro_2026}"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    volumes:
+      - .:/work
+
 volumes:
   namenode_data:
   datanode_1_data:
   datanode_2_data:
   datanode_3_data:
+  clickhouse_data:
