@@ -1,0 +1,342 @@
+name: hw4
+
+# Общая часть для всех контейнеров Hadoop: один и тот же образ и один и тот же
+# конфиг HDFS (монтируем в /etc/hadoop-conf). Переменные окружения — в
+# docker/hadoop/hadoop.env, чтобы не дублировать их в каждом сервисе.
+x-hadoop: &hadoop
+  image: hw4/hadoop:3.3.6
+  build:
+    context: ./docker/hadoop
+  env_file:
+    - ./docker/hadoop/hadoop.env
+
+# Общая часть для контейнеров с Python и redis-клиентом (нагрузка и проверки).
+x-redis-tools: &redis-tools
+  image: hw4/redis-tools:local
+  build:
+    context: ./part3-redis/docker
+
+services:
+  # ---------------------------------------------------------------------------
+  # NameNode: хранит метаданные HDFS. При первом старте сам форматирует хранилище.
+  # ---------------------------------------------------------------------------
+  namenode:
+    <<: *hadoop
+    container_name: hw4-namenode
+    hostname: namenode
+    command:
+      - bash
+      - -lc
+      - |
+        if [ ! -f /data/namenode/current/VERSION ]; then
+          echo "[namenode] метаданных нет — форматируем хранилище"
+          hdfs namenode -format -force
+        fi
+        exec hdfs namenode
+    ports:
+      - "9870:9870" # веб-интерфейс HDFS
+      # RPC (9000) наружу не публикуем: этот порт на хосте отдан ClickHouse.
+      # Контейнерам HDFS доступен по имени namenode:9000 внутри сети compose.
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - namenode_data:/data/namenode
+    healthcheck:
+      test: ["CMD-SHELL", "hdfs dfsadmin -safemode get > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
+  # ---------------------------------------------------------------------------
+  # Три DataNode: хранят блоки. Каждый со своим volume, чтобы блоки лежали
+  # на разных «дисках» — иначе репликация 3 не имеет смысла.
+  # ---------------------------------------------------------------------------
+  datanode-1:
+    <<: *hadoop
+    container_name: hw4-datanode-1
+    hostname: datanode-1
+    command: ["bash", "-lc", "mkdir -p /data/datanode && exec hdfs datanode"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - datanode_1_data:/data/datanode
+
+  datanode-2:
+    <<: *hadoop
+    container_name: hw4-datanode-2
+    hostname: datanode-2
+    command: ["bash", "-lc", "mkdir -p /data/datanode && exec hdfs datanode"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - datanode_2_data:/data/datanode
+
+  datanode-3:
+    <<: *hadoop
+    container_name: hw4-datanode-3
+    hostname: datanode-3
+    command: ["bash", "-lc", "mkdir -p /data/datanode && exec hdfs datanode"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - datanode_3_data:/data/datanode
+
+  # ---------------------------------------------------------------------------
+  # Init-сервис: создаёт каталоги в HDFS, а если файла событий ещё нет —
+  # генерирует его (~200 МБ) и загружает. Завершается с кодом 0.
+  # ---------------------------------------------------------------------------
+  hdfs-init:
+    <<: *hadoop
+    container_name: hw4-hdfs-init
+    restart: "no"
+    command: ["bash", "/work/part1-hadoop/hdfs/init-hdfs.sh"]
+    environment:
+      EVENTS_TARGET_MB: "${EVENTS_TARGET_MB:-200}"
+      EVENTS_BAD_RATE: "${EVENTS_BAD_RATE:-0.002}"
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
+  # ---------------------------------------------------------------------------
+  # Проверки первой части. Не поднимаются вместе с `up` — только явно:
+  #   docker compose --profile check run --rm hdfs-check
+  #   docker compose --profile check run --rm fsck-report
+  # ---------------------------------------------------------------------------
+  hdfs-check:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/scripts/check/part1.sh"]
+    environment:
+      EVENTS_TARGET_MB: "${EVENTS_TARGET_MB:-200}"
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
+  fsck-report:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/part1-hadoop/scripts/fsck_report.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
+  # MapReduce-задача: два прогона (с combiner и без) + счётчики.
+  mr-job:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/part1-hadoop/scripts/run_job.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
+  # Проверка задачи.
+  mr-check:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/scripts/check/mr.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
+  # Эксперимент с отказом DataNode. Ему нужен Docker Engine, чтобы остановить
+  # и запустить контейнер datanode-3 (см. scripts/docker_ctl.py), поэтому
+  # пробрасываем docker.sock.
+  #   docker compose --profile check run --rm dn-experiment
+  dn-experiment:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/part1-hadoop/scripts/datanode_experiment.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  # Проверка артефактов эксперимента и того, что кластер вернулся в норму.
+  dn-check:
+    <<: *hadoop
+    profiles: ["check"]
+    restart: "no"
+    command: ["bash", "/work/scripts/check/dn.sh"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./docker/hadoop/conf:/etc/hadoop-conf:ro
+      - .:/work
+
+  # ---------------------------------------------------------------------------
+  # ClickHouse (часть 2).
+  #   * версия зафиксирована (не latest);
+  #   * данные — в named volume clickhouse_data;
+  #   * порты 8123 (HTTP) и 9000 (нативный протокол);
+  #   * SQL-файлы из part2-clickhouse/sql применяются при первом старте
+  #     на пустом volume в порядке имён: 01_schema.sql, 02_users.sql, ...
+  # ---------------------------------------------------------------------------
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    container_name: hw4-clickhouse
+    hostname: clickhouse
+    ports:
+      - "8123:8123" # HTTP
+      - "9000:9000" # нативный протокол (clickhouse-client)
+    environment:
+      # Пароль пользователя default задаётся в .env (CH_DEFAULT_PASSWORD).
+      # Образ сам создаст default с этим паролем; access management нужен,
+      # чтобы init-SQL мог создать analyst_ro и квоту.
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: "${CH_DEFAULT_PASSWORD:-change-me-please}"
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./part2-clickhouse/sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'clickhouse-client --user default --password "$$CLICKHOUSE_PASSWORD" --query "SELECT 1" > /dev/null 2>&1'
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  # Проверка части 2: схема, типы, пользователь, права, данные.
+  #   docker compose --profile check run --rm ch-check
+  ch-check:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    profiles: ["check"]
+    restart: "no"
+    entrypoint: ["bash", "/work/scripts/check/ch.sh"]
+    environment:
+      CH_DEFAULT_PASSWORD: "${CH_DEFAULT_PASSWORD:-change-me-please}"
+      CH_ANALYST_PASSWORD: "${CH_ANALYST_PASSWORD:-analyst_ro_2026}"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      clickhouse-seed:
+        condition: service_completed_successfully
+    volumes:
+      - .:/work
+
+  # Одноразовый сид: заливает 10 млн строк в analytics.events (повторно не дублирует).
+  clickhouse-seed:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    container_name: hw4-clickhouse-seed
+    restart: "no"
+    entrypoint: ["bash", "/work/part2-clickhouse/scripts/seed.sh"]
+    environment:
+      CH_DEFAULT_PASSWORD: "${CH_DEFAULT_PASSWORD:-change-me-please}"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    volumes:
+      - .:/work
+
+  # Три аналитических запроса под analyst_ro.
+  #   docker compose --profile check run --rm ch-queries
+  ch-queries:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    profiles: ["check"]
+    restart: "no"
+    entrypoint: ["bash", "/work/part2-clickhouse/scripts/run_queries.sh"]
+    environment:
+      CH_ANALYST_PASSWORD: "${CH_ANALYST_PASSWORD:-analyst_ro_2026}"
+    depends_on:
+      clickhouse-seed:
+        condition: service_completed_successfully
+    volumes:
+      - .:/work
+
+  # ---------------------------------------------------------------------------
+  # Redis (часть 3).
+  #   * версия зафиксирована (не latest);
+  #   * AOF + maxmemory + maxmemory-policy заданы в part3-redis/redis.conf;
+  #   * данные — в named volume redis_data (/data).
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7.2.7-alpine
+    container_name: hw4-redis
+    hostname: redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./part3-redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  # Нагрузочный прогон rate limiter (32 потока × 200 запросов).
+  #   docker compose --profile check run --rm redis-load
+  redis-load:
+    <<: *redis-tools
+    profiles: ["check"]
+    restart: "no"
+    command: ["python3", "/work/part3-redis/load_test.py"]
+    environment:
+      REDIS_HOST: redis
+      REDIS_LIMIT: "100"
+      REDIS_WINDOW: "3600"
+      REDIS_CLIENTS: "32"
+      REDIS_REQUESTS: "200"
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - .:/work
+
+  # Конфиг, AOF после рестарта, лимитер, артефакты нагрузки.
+  #   docker compose --profile check run --rm redis-check
+  redis-check:
+    <<: *redis-tools
+    profiles: ["check"]
+    restart: "no"
+    command: ["python3", "/work/scripts/check/part3.py"]
+    environment:
+      REDIS_HOST: redis
+      REDIS_CONTAINER: hw4-redis
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - .:/work
+      - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  namenode_data:
+  datanode_1_data:
+  datanode_2_data:
+  datanode_3_data:
+  clickhouse_data:
+  redis_data:

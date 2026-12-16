@@ -1,0 +1,18 @@
+{
+  "with_combiner": {
+    "map_input": 4167290,
+    "map_output": 4158965,
+    "combine_input": 4158965,
+    "combine_output": 65,
+    "reduce_input": 65,
+    "malformed": 8325
+  },
+  "without_combiner": {
+    "map_input": 4167290,
+    "map_output": 4158965,
+    "combine_input": 0,
+    "combine_output": 0,
+    "reduce_input": 4158965,
+    "malformed": 8325
+  }
+}
