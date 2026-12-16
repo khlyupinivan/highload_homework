@@ -10,6 +10,12 @@ x-hadoop: &hadoop
   env_file:
     - ./docker/hadoop/hadoop.env
 
+# Общая часть для контейнеров с Python и redis-клиентом (нагрузка и проверки).
+x-redis-tools: &redis-tools
+  image: hw4/redis-tools:local
+  build:
+    context: ./part3-redis/docker
+
 services:
   # ---------------------------------------------------------------------------
   # NameNode: хранит метаданные HDFS. При первом старте сам форматирует хранилище.
@@ -102,8 +108,8 @@ services:
 
   # ---------------------------------------------------------------------------
   # Проверки первой части. Не поднимаются вместе с `up` — только явно:
-  #   docker compose --profile check run --rm hdfs-check   # гейт этапа 1-2
-  #   docker compose --profile check run --rm fsck-report  # отчёт для скриншота
+  #   docker compose --profile check run --rm hdfs-check
+  #   docker compose --profile check run --rm fsck-report
   # ---------------------------------------------------------------------------
   hdfs-check:
     <<: *hadoop
@@ -221,7 +227,7 @@ services:
       retries: 30
       start_period: 30s
 
-  # Проверка части 2 (этапы 5–6): схема, типы, пользователь, права, данные.
+  # Проверка части 2: схема, типы, пользователь, права, данные.
   #   docker compose --profile check run --rm ch-check
   ch-check:
     image: clickhouse/clickhouse-server:24.8.14.39
@@ -253,7 +259,7 @@ services:
     volumes:
       - .:/work
 
-  # Три аналитических запроса под analyst_ro (для скриншотов 4–6).
+  # Три аналитических запроса под analyst_ro.
   #   docker compose --profile check run --rm ch-queries
   ch-queries:
     image: clickhouse/clickhouse-server:24.8.14.39
@@ -268,9 +274,69 @@ services:
     volumes:
       - .:/work
 
+  # ---------------------------------------------------------------------------
+  # Redis (часть 3).
+  #   * версия зафиксирована (не latest);
+  #   * AOF + maxmemory + maxmemory-policy заданы в part3-redis/redis.conf;
+  #   * данные — в named volume redis_data (/data).
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7.2.7-alpine
+    container_name: hw4-redis
+    hostname: redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./part3-redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  # Нагрузочный прогон rate limiter (32 потока × 200 запросов).
+  #   docker compose --profile check run --rm redis-load
+  redis-load:
+    <<: *redis-tools
+    profiles: ["check"]
+    restart: "no"
+    command: ["python3", "/work/part3-redis/load_test.py"]
+    environment:
+      REDIS_HOST: redis
+      REDIS_LIMIT: "100"
+      REDIS_WINDOW: "3600"
+      REDIS_CLIENTS: "32"
+      REDIS_REQUESTS: "200"
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - .:/work
+
+  # Конфиг, AOF после рестарта, лимитер, артефакты нагрузки.
+  #   docker compose --profile check run --rm redis-check
+  redis-check:
+    <<: *redis-tools
+    profiles: ["check"]
+    restart: "no"
+    command: ["python3", "/work/scripts/check/part3.py"]
+    environment:
+      REDIS_HOST: redis
+      REDIS_CONTAINER: hw4-redis
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - .:/work
+      - /var/run/docker.sock:/var/run/docker.sock
+
 volumes:
   namenode_data:
   datanode_1_data:
   datanode_2_data:
   datanode_3_data:
   clickhouse_data:
+  redis_data:
