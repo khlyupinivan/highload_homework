@@ -1,7 +1,7 @@
-# HW4 - Большие данные и NoSQL
+# HW4
 
 Полный запуск с тестами: 
-
+```bash
 docker compose up -d --build
 docker compose logs -f hdfs-init
 docker compose --profile check run --rm hdfs-check
@@ -14,6 +14,7 @@ docker compose --profile check run --rm ch-check
 docker compose --profile check run --rm redis-load
 docker compose --profile check run --rm redis-check
 docker compose --profile check run --rm redis-load python3 /work/part3-redis/ratelimiter.py --demo
+```
 
 
 ## Часть 1. Hadoop и MapReduce
@@ -43,10 +44,9 @@ MapReduce считает количество событий и сумму `amou
 возврата узла репликация восстановится до `Under-replicated blocks: 0`.
 
 **Результат.** До остановки: `under-replicated = 0`, 3 DataNode. Во время отказа:
-`under-replicated = 13`, 2 DataNode (NameNode заметил потерю через 66 с). Файл прочитан
-целиком, sha256 совпал с исходным (4 с). MapReduce выполнился за 31 с, результат совпал
-с полученным до отказа. После возврата `datanode-3` через 18 с:
-`under-replicated = 0`, снова 3 DataNode.
+`under-replicated = 13`, 2 DataNode. Файл прочитан целиком, sha256 совпал с исходным. 
+MapReduce выполнился, результат совпал с полученным до отказа. После возврата 
+`datanode-3`:`under-replicated = 0`, снова 3 DataNode.
 
 Чтение и задача не упали, потому что у каждого блока осталось две живые реплики, а
 мёртвый узел исключён из списка локаций. Репликация восстановилась за счёт block report
