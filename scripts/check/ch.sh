@@ -214,6 +214,157 @@ else
   ok "analyst_ro не может создавать таблицы"
 fi
 
+echo "== 6. Данные (этап 6) =="
+
+rows="$(adm -q "SELECT count() FROM analytics.events" 2>/dev/null || true)"
+if [ "${rows:-0}" = "10000000" ]; then
+  ok "в таблице 10 000 000 строк"
+else
+  bad "строк в таблице: ${rows:-?}, ожидалось 10000000 (сид не отработал? docker compose logs clickhouse-seed)"
+fi
+
+types_count="$(adm -q "SELECT uniqExact(event_type) FROM analytics.events" 2>/dev/null || true)"
+if [ "$types_count" = "5" ]; then
+  ok "5 типов событий"
+else
+  bad "типов событий: ${types_count:-?}, ожидалось 5"
+fi
+
+bad_types="$(adm -q "SELECT count() FROM analytics.events WHERE event_type NOT IN ('view','click','add_to_cart','purchase','refund')" 2>/dev/null || true)"
+if [ "${bad_types:-1}" = "0" ]; then
+  ok "только допустимые типы"
+else
+  bad "недопустимых типов: ${bad_types:-?}"
+fi
+
+dates_ok="$(adm -q "SELECT min(event_time) >= toDateTime('2026-09-01 00:00:00') AND max(event_time) < toDateTime('2026-12-01 00:00:00') FROM analytics.events" 2>/dev/null || true)"
+if [ "$dates_ok" = "1" ]; then
+  ok "время распределено на 3 месяца (сентябрь–ноябрь)"
+else
+  bad "диапазон event_time вне трёх месяцев"
+fi
+
+users_ok="$(adm -q "SELECT min(user_id) >= 1 AND max(user_id) <= 100000 FROM analytics.events" 2>/dev/null || true)"
+if [ "$users_ok" = "1" ]; then
+  ok "user_id в диапазоне 1..100000"
+else
+  bad "user_id вне диапазона 1..100000"
+fi
+
+zeros="$(adm -q "SELECT count() FROM analytics.events WHERE event_type IN ('view','click') AND amount != 0" 2>/dev/null || true)"
+if [ "${zeros:-1}" = "0" ]; then
+  ok "у view/click amount = 0"
+else
+  bad "у view/click ненулевой amount в ${zeros:-?} строках"
+fi
+
+paid_bad="$(adm -q "SELECT count() FROM analytics.events WHERE event_type NOT IN ('view','click') AND amount <= 0" 2>/dev/null || true)"
+if [ "${paid_bad:-1}" = "0" ]; then
+  ok "у остальных типов amount > 0"
+else
+  bad "у остальных типов amount <= 0 в ${paid_bad:-?} строках"
+fi
+
+neg="$(adm -q "SELECT count() FROM analytics.events WHERE amount < 0" 2>/dev/null || true)"
+if [ "${neg:-1}" = "0" ]; then
+  ok "отрицательных amount нет"
+else
+  bad "отрицательных amount: ${neg:-?}"
+fi
+
+weights_ok="$(adm -q "SELECT abs(countIf(event_type='view')/count() - 0.58) < 0.02 AND abs(countIf(event_type='purchase')/count() - 0.07) < 0.01 AND abs(countIf(event_type='refund')/count() - 0.02) < 0.005 FROM analytics.events" 2>/dev/null || true)"
+if [ "$weights_ok" = "1" ]; then
+  ok "веса типов близки к 58/25/8/7/2"
+else
+  bad "веса типов не похожи на заданные"
+fi
+
+countries="$(adm -q "SELECT uniqExact(country) FROM analytics.events" 2>/dev/null || true)"
+if [ "${countries:-0}" -ge 5 ] 2>/dev/null; then
+  ok "стран: $countries"
+else
+  bad "стран: ${countries:-?}, ожидалось 5–6"
+fi
+
+skewed="$(adm -q "SELECT avg(amount) > quantile(0.5)(amount) FROM analytics.events WHERE event_type = 'purchase'" 2>/dev/null || true)"
+if [ "$skewed" = "1" ]; then
+  ok "amount неравномерный: среднее больше медианы"
+else
+  bad "распределение amount не похоже на логнормальное"
+fi
+
+echo "== 7. Три запроса (этап 6) =="
+QDIR=/work/part2-clickhouse/queries
+ADIR=/work/docs/experiments/queries
+
+for name in q1_hourly_by_type q2_top_users_purchase q3_quantiles_by_country; do
+  if [ -f "$QDIR/$name.sql" ]; then
+    ok "файл $name.sql на месте"
+  else
+    bad "нет файла $QDIR/$name.sql"
+  fi
+done
+
+if adm --multiquery < "$QDIR/q1_hourly_by_type.sql" > /dev/null 2>&1; then
+  ok "q1 выполняется"
+else
+  bad "q1 не выполняется"
+fi
+
+if adm --multiquery < "$QDIR/q2_top_users_purchase.sql" > /dev/null 2>&1; then
+  ok "q2 выполняется"
+else
+  bad "q2 не выполняется"
+fi
+
+if adm --multiquery < "$QDIR/q3_quantiles_by_country.sql" > /dev/null 2>&1; then
+  ok "q3 выполняется"
+else
+  bad "q3 не выполняется"
+fi
+
+q1_total="$(adm -q "SELECT sum(c) FROM (SELECT event_type, toStartOfHour(event_time) AS h, count() AS c FROM analytics.events GROUP BY event_type, h)" 2>/dev/null || true)"
+if [ "$q1_total" = "10000000" ]; then
+  ok "q1: сумма count по (тип, час) = 10 000 000"
+else
+  bad "q1: сумма count = ${q1_total:-?}, ожидалось 10000000"
+fi
+
+q2_rows="$(adm -q "SELECT count() FROM (SELECT user_id, sum(amount) AS s FROM analytics.events WHERE event_type = 'purchase' GROUP BY user_id ORDER BY s DESC LIMIT 10)" 2>/dev/null || true)"
+if [ "$q2_rows" = "10" ]; then
+  ok "q2: в топе 10 пользователей"
+else
+  bad "q2: строк в топе ${q2_rows:-?}, ожидалось 10"
+fi
+
+q3_shapes="$(adm -q "SELECT count(), min(length(q)), max(length(q)) FROM (SELECT quantiles(0.5, 0.9, 0.99)(amount) AS q FROM analytics.events GROUP BY country) FORMAT TSV" 2>/dev/null || true)"
+if [ "$q3_shapes" = "6	3	3" ]; then
+  ok "q3: 6 стран и по 3 квантиля"
+else
+  bad "q3: страны/квантили = '${q3_shapes:-?}', ожидалось '6	3	3'"
+fi
+
+q3_mono="$(adm -q "SELECT countIf(q[1] <= q[2] AND q[2] <= q[3]) FROM (SELECT quantiles(0.5, 0.9, 0.99)(amount) AS q FROM analytics.events GROUP BY country)" 2>/dev/null || true)"
+if [ "$q3_mono" = "6" ]; then
+  ok "q3: квантили монотонны (0.5 <= 0.9 <= 0.99)"
+else
+  bad "q3: монотонность нарушена (${q3_mono:-?} из 6)"
+fi
+
+for name in q1_hourly_by_type q2_top_users_purchase q3_quantiles_by_country; do
+  if [ -s "$ADIR/$name.pretty.txt" ]; then
+    ok "результат $name сохранён"
+  else
+    bad "нет $ADIR/$name.pretty.txt - запустите: docker compose --profile check run --rm ch-queries"
+  fi
+done
+
+if [ -s "$ADIR/timings.txt" ]; then
+  ok "тайминги: $(paste -sd';' "$ADIR/timings.txt" | tr -s ';' | cut -c1-160)"
+else
+  bad "нет $ADIR/timings.txt - запустите: docker compose --profile check run --rm ch-queries"
+fi
+
 echo
 if [ "$fail" -eq 0 ]; then
   echo "ALL CHECKS PASSED"

@@ -221,7 +221,7 @@ services:
       retries: 30
       start_period: 30s
 
-  # Проверка части 2 (этап 5): схема, типы, пользователь, права, квота.
+  # Проверка части 2 (этапы 5–6): схема, типы, пользователь, права, данные.
   #   docker compose --profile check run --rm ch-check
   ch-check:
     image: clickhouse/clickhouse-server:24.8.14.39
@@ -234,6 +234,37 @@ services:
     depends_on:
       clickhouse:
         condition: service_healthy
+      clickhouse-seed:
+        condition: service_completed_successfully
+    volumes:
+      - .:/work
+
+  # Одноразовый сид: заливает 10 млн строк в analytics.events (повторно не дублирует).
+  clickhouse-seed:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    container_name: hw4-clickhouse-seed
+    restart: "no"
+    entrypoint: ["bash", "/work/part2-clickhouse/scripts/seed.sh"]
+    environment:
+      CH_DEFAULT_PASSWORD: "${CH_DEFAULT_PASSWORD:-change-me-please}"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    volumes:
+      - .:/work
+
+  # Три аналитических запроса под analyst_ro (для скриншотов 4–6).
+  #   docker compose --profile check run --rm ch-queries
+  ch-queries:
+    image: clickhouse/clickhouse-server:24.8.14.39
+    profiles: ["check"]
+    restart: "no"
+    entrypoint: ["bash", "/work/part2-clickhouse/scripts/run_queries.sh"]
+    environment:
+      CH_ANALYST_PASSWORD: "${CH_ANALYST_PASSWORD:-analyst_ro_2026}"
+    depends_on:
+      clickhouse-seed:
+        condition: service_completed_successfully
     volumes:
       - .:/work
 
